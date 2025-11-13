@@ -1,0 +1,793 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title id="page-title">Task Group Manager</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom styles from previous version */
+        .color-picker::-webkit-color-swatch-wrapper { padding: 0; }
+        .color-picker::-webkit-color-swatch { border: none; border-radius: 9999px; }
+        .color-picker { cursor: pointer; width: 2rem; height: 2rem; border: 2px solid #374151; border-radius: 9999px; outline: none; overflow: hidden; background-color: transparent; }
+        body::-webkit-scrollbar { width: 8px; }
+        body::-webkit-scrollbar-thumb { background-color: #4b5563; border-radius: 10px; }
+        body::-webkit-scrollbar-track { background: #111827; }
+        @keyframes pulse-light { 0%, 100% { opacity: 1; } 50% { opacity: 0.7; } }
+        .timer-running { animation: pulse-light 1.5s infinite; }
+        
+        /* Subtask styles */
+        .subtask-container {
+            margin-top: 10px;
+            padding-left: 15px;
+            border-left: 2px solid rgba(255, 255, 255, 0.2);
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.4s ease-out;
+        }
+
+        .subtask-container.active {
+            max-height: 5000px;
+            transition: max-height 0.5s ease-in;
+        }
+        
+        .subtask-bar {
+            display: flex;
+            align-items: center;
+            padding: 5px 0;
+            margin-top: 5px;
+            border-bottom: 1px dashed rgba(255, 255, 255, 0.1);
+        }
+
+        .subtask-input {
+            background-color: transparent;
+            border: none;
+            color: white;
+            flex-grow: 1;
+            padding: 5px;
+            font-size: 14px;
+            margin-right: 10px;
+            border-radius: 4px;
+        }
+        
+        .subtask-input:focus {
+            background-color: rgba(255, 255, 255, 0.1);
+            outline: none;
+        }
+
+        .subtask-checkbox {
+            margin-right: 10px;
+            width: 18px;
+            height: 18px;
+            cursor: pointer;
+        }
+        /* Drag and Drop Styles */
+        .group-bar, .task-bar {
+            cursor: move;
+            user-select: none;
+        }
+
+        .group-bar.dragging, .task-bar.dragging {
+            opacity: 0.5;
+            transform: rotate(1deg); 
+        }
+
+        .group-bar.drag-over, .task-bar.drag-over {
+            border: 2px dashed #4f46e5;
+            background-color: rgba(79, 70, 229, 0.1); 
+        }
+
+        .group-bar {
+            /* Styles for the new group element */
+            background-color: #1f2937; /* Gray-800 */
+            cursor: pointer;
+        }
+        
+    </style>
+</head>
+<body class="bg-gray-900 text-white min-h-screen p-4 sm:p-8 font-sans">
+
+    <div class="max-w-4xl mx-auto">
+        
+        <header class="flex justify-between items-center mb-8 border-b border-gray-700 pb-4 sticky top-0 bg-gray-900 z-10">
+            <div class="flex items-center">
+                <button id="back-btn" class="w-10 h-10 flex items-center justify-center bg-gray-700 hover:bg-gray-600 transition-colors rounded-full shadow-lg mr-4 hidden" title="Go Back">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 19l-7-7m0 0l7-7m-7 7h18" /></svg>
+                </button>
+                <div id="header-content">
+                    <h1 id="main-title" class="text-3xl font-extrabold text-indigo-400 tracking-tight">Task Groups</h1>
+                    <p class="text-xs text-gray-500 mt-1">Data saved locally in your browser.</p>
+                </div>
+            </div>
+            
+            <button id="add-bar-btn" class="flex items-center justify-center w-12 h-12 bg-indigo-600 hover:bg-indigo-500 transition-all duration-300 rounded-full shadow-lg transform hover:scale-105 focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:ring-opacity-50">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-8 w-8 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+                </svg>
+            </button>
+        </header>
+
+        <div id="task-bars-container" class="space-y-4">
+            </div>
+
+        <p id="empty-state" class="text-center text-gray-500 mt-12 text-lg italic hidden">Click the (+) button above to create your first task group or task!</p>
+
+    </div>
+
+    <script>
+        const taskBarsContainer = document.getElementById('task-bars-container');
+        const addBarBtn = document.getElementById('add-bar-btn');
+        const backBtn = document.getElementById('back-btn'); // NEW
+        const mainTitle = document.getElementById('main-title'); // NEW
+        const pageTitle = document.getElementById('page-title'); // NEW
+        const emptyState = document.getElementById('empty-state');
+        
+        // NEW CORE DATA STRUCTURE: groups now contain tasks
+        let data = {
+            taskGroups: [],
+        };
+
+        // NEW STATE MANAGEMENT
+        let currentView = 'groups'; // 'groups' or 'tasks'
+        let activeGroupId = null; // ID of the group currently being viewed
+
+        let timerIntervals = {}; 
+        const STORAGE_KEY = 'localTaskManagerGroups';
+
+        // --- Utility Functions ---
+
+        function formatTime(totalSeconds) {
+            const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0');
+            const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0');
+            const seconds = String(totalSeconds % 60).padStart(2, '0');
+            return `${hours}:${minutes}:${seconds}`;
+        }
+
+        // --- Persistence (Local Storage) ---
+
+        function saveTasks() {
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(data.taskGroups));
+            updateEmptyState();
+        }
+
+        function loadTasks() {
+            const storedGroups = localStorage.getItem(STORAGE_KEY);
+            if (storedGroups) {
+                data.taskGroups = JSON.parse(storedGroups);
+                
+                // Initialize subtasks and handle timer drift
+                data.taskGroups.forEach(group => {
+                    group.tasks.forEach(task => {
+                        if (!task.subtasks) task.subtasks = [];
+                        
+                        // Timer drift logic
+                        if (task.isRunning) {
+                            const now = Date.now();
+                            const elapsedSeconds = Math.floor((now - task.lastUpdateTime) / 1000);
+                            task.timer += elapsedSeconds;
+                            task.lastUpdateTime = now; 
+                        }
+                    });
+                });
+            }
+            // Start the application in the groups view
+            renderView(currentView);
+        }
+        
+        function findGroup(id) {
+            return data.taskGroups.find(group => group.groupId === id);
+        }
+
+        function findTask(id, groupId = activeGroupId) {
+            const group = findGroup(groupId);
+            return group ? group.tasks.find(task => task.id === id) : null;
+        }
+
+        // --- VIEW MANAGEMENT (NEW) ---
+        
+        function navigateToGroup(groupId) {
+            const group = findGroup(groupId);
+            if (!group) return;
+
+            currentView = 'tasks';
+            activeGroupId = groupId;
+            renderView('tasks', group);
+        }
+
+        function navigateToGroupsList() {
+            currentView = 'groups';
+            activeGroupId = null;
+            renderView('groups');
+        }
+
+        function renderView(viewName, group = null) {
+            taskBarsContainer.innerHTML = '';
+            
+            // 1. Update Header/Navigation
+            if (viewName === 'groups') {
+                mainTitle.textContent = 'Task Groups';
+                pageTitle.textContent = 'Task Group Manager';
+                backBtn.classList.add('hidden');
+                addBarBtn.onclick = addGroup; // '+' button creates a Group
+                emptyState.textContent = 'Click the (+) button above to create your first task group!';
+                
+                // Render Groups
+                data.taskGroups.forEach(group => createGroupBarElement(group));
+                setupDragAndDrop('groups');
+
+            } else if (viewName === 'tasks' && group) {
+                mainTitle.textContent = group.groupName;
+                pageTitle.textContent = group.groupName;
+                backBtn.classList.remove('hidden');
+                addBarBtn.onclick = () => addBar(group.groupId); // '+' button creates a Task
+                emptyState.textContent = 'Click the (+) button above to create your first task!';
+                
+                // Render Tasks in Group
+                group.tasks.forEach(task => createOrUpdateTaskBarElement(task));
+                setupDragAndDrop('tasks');
+            }
+            
+            updateEmptyState();
+        }
+
+        // --- GROUP FUNCTIONS (NEW) ---
+
+        function createGroupBarElement(group) {
+            let groupElement = document.getElementById(`group-bar-${group.groupId}`);
+
+            if (!groupElement) {
+                groupElement = document.createElement('div');
+                groupElement.id = `group-bar-${group.groupId}`;
+                groupElement.draggable = true;
+                groupElement.className = 'group-bar flex items-center justify-between p-4 rounded-xl shadow-xl transition-opacity duration-300 transform hover:scale-[1.005] cursor-pointer';
+                groupElement.style.backgroundColor = '#1f2937'; // Gray-800
+                
+                groupElement.innerHTML = `
+                    <div class="flex items-center flex-grow">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6 text-indigo-400 mr-4 flex-shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/>
+                        </svg>
+                        <span class="group-name text-xl font-semibold">${group.groupName}</span>
+                    </div>
+                    <div class="flex items-center space-x-2 flex-shrink-0">
+                        <span class="text-sm text-gray-400">${group.tasks.length} Tasks</span>
+                        <button class="delete-group-btn p-1 rounded-full text-red-400 hover:text-red-300 transition-colors" title="Delete Group">
+                             <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
+                        </button>
+                    </div>
+                `;
+
+                // Event Listeners
+                groupElement.addEventListener('click', (e) => {
+                    // Only navigate if click wasn't on the delete button
+                    if (!e.target.closest('.delete-group-btn')) {
+                        navigateToGroup(group.groupId);
+                    }
+                });
+
+                groupElement.querySelector('.delete-group-btn').addEventListener('click', (e) => {
+                    e.stopPropagation(); // Prevent navigating to group
+                    deleteGroup(group.groupId);
+                });
+                
+                // Drag and Drop listeners (defined in setupDragAndDrop)
+                groupElement.addEventListener('dragstart', handleDragStart);
+                groupElement.addEventListener('dragend', handleDragEnd);
+
+                taskBarsContainer.appendChild(groupElement);
+            }
+        }
+
+        function addGroup() {
+            let groupName = prompt("Enter name of task group:");
+            if (!groupName || groupName.trim() === "") {
+                return;
+            }
+
+            const newId = crypto.randomUUID();
+            const newGroup = {
+                groupId: newId,
+                groupName: groupName.trim(),
+                tasks: [],
+            };
+            
+            data.taskGroups.push(newGroup);
+            saveTasks();
+            
+            // Navigate into the newly created group
+            navigateToGroup(newId);
+        }
+        
+        function deleteGroup(id) {
+             if (!confirm(`Are you sure you want to delete the group and all ${findGroup(id).tasks.length} tasks inside it?`)) {
+                return;
+            }
+            
+            // 1. Remove from DOM with animation
+            const element = document.getElementById(`group-bar-${id}`);
+            if (element) {
+                element.style.maxHeight = '0';
+                element.style.opacity = '0';
+                element.style.margin = '0';
+                setTimeout(() => { 
+                    element.remove(); 
+                    data.taskGroups = data.taskGroups.filter(group => group.groupId !== id);
+                    saveTasks();
+                    updateEmptyState();
+                }, 300);
+            }
+        }
+
+        // --- TASK/SUBTASK FUNCTIONS (Updated to use Group ID) ---
+
+        /**
+         * The addBar function is now responsible for creating a task INSIDE the active group.
+         */
+        function addBar(groupId) {
+            const group = findGroup(groupId);
+            if (!group) return;
+
+            const newId = crypto.randomUUID();
+            const newTask = {
+                id: newId,
+                taskText: '',
+                color: '#4f46e5', // Default: indigo-600
+                isStriked: false,
+                timer: 0,
+                isRunning: false,
+                lastUpdateTime: Date.now(),
+                subtasks: [], 
+            };
+            
+            group.tasks.push(newTask);
+            createOrUpdateTaskBarElement(newTask);
+            saveTasks();
+        }
+
+        function deleteBar(taskId, groupId = activeGroupId) {
+            // 1. Stop the local timer
+            if (timerIntervals[taskId]) {
+                clearInterval(timerIntervals[taskId]);
+                delete timerIntervals[taskId];
+            }
+            
+            // 2. Remove from DOM with animation
+            const element = document.getElementById(`task-bar-${taskId}`);
+            if (element) {
+                element.style.maxHeight = '0';
+                element.style.opacity = '0';
+                element.style.margin = '0';
+                setTimeout(() => { 
+                    element.remove(); 
+                    const group = findGroup(groupId);
+                    if (group) {
+                         group.tasks = group.tasks.filter(task => task.id !== taskId);
+                    }
+                    localStorage.removeItem(`taskNotes_${taskId}`); 
+                    saveTasks();
+                    updateEmptyState();
+                }, 300);
+            }
+        }
+
+        // Existing functions modified to take groupId implicitly from activeGroupId
+
+        function toggleTimer(id, barElement, groupId = activeGroupId) {
+            const task = findTask(id, groupId);
+            if (!task) return;
+            // ... (rest of the toggleTimer logic remains the same) ...
+            
+            task.isRunning = !task.isRunning;
+            task.lastUpdateTime = Date.now();
+            
+            if (task.isRunning) {
+                startTimerInterval(task);
+            } else {
+                clearInterval(timerIntervals[task.id]);
+                delete timerIntervals[task.id];
+            }
+            
+            updateElementVisuals(barElement, task); 
+            saveTasks();
+        }
+        
+        function resetTimer(id, barElement, groupId = activeGroupId) {
+            const task = findTask(id, groupId);
+            if (!task) return;
+             // ... (rest of the resetTimer logic remains the same) ...
+            if (task.isRunning) {
+                toggleTimer(id, barElement); 
+            }
+            
+            task.timer = 0;
+            task.lastUpdateTime = Date.now();
+            
+            updateElementVisuals(barElement, task); 
+            saveTasks();
+        }
+
+        function startTimerInterval(task) {
+            // ... (rest of the startTimerInterval logic remains the same) ...
+            if (timerIntervals[task.id]) {
+                clearInterval(timerIntervals[task.id]);
+            }
+
+            const barElement = document.getElementById(`task-bar-${task.id}`);
+            const timeDisplay = barElement ? barElement.querySelector('.timer-display') : null;
+            
+            if (!timeDisplay) return;
+
+            timerIntervals[task.id] = setInterval(() => {
+                task.timer++;
+                timeDisplay.textContent = formatTime(task.timer);
+                
+                if (task.timer % 5 === 0) {
+                    task.lastUpdateTime = Date.now();
+                    saveTasks();
+                }
+            }, 1000);
+        }
+
+        // --- SUBTASK MANAGEMENT (Unchanged, operates on the task object) ---
+
+        function toggleSubtaskView(taskId, barElement) {
+             const subtaskContainer = barElement.querySelector('.subtask-container');
+             subtaskContainer.classList.toggle('active');
+        }
+
+        function createSubtaskElement(taskId, subtask, subtaskIndex) {
+            const subtaskBar = document.createElement('div');
+            subtaskBar.className = 'subtask-bar';
+            subtaskBar.innerHTML = `
+                <input type="checkbox" class="subtask-checkbox" ${subtask.isCompleted ? 'checked' : ''}>
+                <input type="text" value="${subtask.text}" class="subtask-input" placeholder="Enter subtask details...">
+                <button class="delete-subtask-btn text-red-400 hover:text-red-300 transition-colors" title="Delete Subtask">
+                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+            `;
+
+            const task = findTask(taskId);
+            if (!task) return subtaskBar;
+            
+            // Subtask Text Input Listener
+            subtaskBar.querySelector('.subtask-input').addEventListener('input', (e) => {
+                task.subtasks[subtaskIndex].text = e.target.value;
+                saveTasks();
+            });
+
+            // Subtask Completion Listener
+            const subtaskInput = subtaskBar.querySelector('.subtask-input');
+            subtaskBar.querySelector('.subtask-checkbox').addEventListener('change', (e) => {
+                task.subtasks[subtaskIndex].isCompleted = e.target.checked;
+                subtaskInput.style.textDecoration = e.target.checked ? 'line-through' : 'none';
+                subtaskInput.style.opacity = e.target.checked ? '0.7' : '1';
+                saveTasks();
+            });
+            
+            // Apply initial strike-through if completed
+            if (subtask.isCompleted) {
+                subtaskInput.style.textDecoration = 'line-through';
+                subtaskInput.style.opacity = '0.7';
+            }
+
+            // Subtask Delete Listener
+            subtaskBar.querySelector('.delete-subtask-btn').addEventListener('click', () => {
+                if (confirm('Delete this subtask?')) {
+                    task.subtasks.splice(subtaskIndex, 1);
+                    saveTasks();
+                    const barElement = document.getElementById(`task-bar-${taskId}`);
+                    renderSubtasks(task, barElement);
+                }
+            });
+
+            return subtaskBar;
+        }
+
+        function renderSubtasks(task, barElement) {
+            const container = barElement.querySelector('.subtask-content');
+            container.innerHTML = '';
+            
+            task.subtasks.forEach((subtask, index) => {
+                container.appendChild(createSubtaskElement(task.id, subtask, index));
+            });
+        }
+
+        function addSubtask(taskId, barElement) {
+            const task = findTask(taskId);
+            if (!task) return;
+            
+            const newSubtask = {
+                id: crypto.randomUUID(), 
+                text: '',
+                isCompleted: false
+            };
+            
+            task.subtasks.unshift(newSubtask); 
+            saveTasks();
+            
+            renderSubtasks(task, barElement);
+            barElement.querySelector('.subtask-container').classList.add('active');
+            
+            // Focus on the new input after a short delay to ensure it's rendered
+            setTimeout(() => {
+                const firstSubtaskInput = barElement.querySelector('.subtask-content .subtask-input');
+                if(firstSubtaskInput) firstSubtaskInput.focus();
+            }, 50);
+        }
+
+        // --- DOM Manipulation (Task Bar remains similar) ---
+
+        function createOrUpdateTaskBarElement(task) { 
+            let barElement = document.getElementById(`task-bar-${task.id}`);
+
+            if (!barElement) {
+                // CREATE NEW ELEMENT
+                barElement = document.createElement('div');
+                barElement.id = `task-bar-${task.id}`;
+                barElement.draggable = true;
+                barElement.className = 'task-bar flex flex-col items-stretch p-3 rounded-xl shadow-xl transition-opacity duration-500 transform hover:scale-[1.005] mb-4';
+                
+                barElement.innerHTML = `
+                    <div class="flex items-stretch md:items-center flex-col md:flex-row w-full">
+                        <button class="toggle-subtask-btn w-10 h-10 flex items-center justify-center rounded-full bg-gray-700 hover:bg-gray-600 transition-colors shadow-md flex-shrink-0 mb-2 md:mb-0 md:mr-4" title="Toggle Subtasks">
+                            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16m-7 6h7" /></svg>
+                        </button>
+                        
+                        <input type="text" placeholder="Write your task here..." 
+                            class="task-input flex-grow w-full p-2 bg-white/20 text-white placeholder-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-white border-none transition duration-200 mb-2 md:mb-0 md:mr-4 font-medium text-lg">
+                        
+                        <div class="flex items-center space-x-4 flex-wrap md:flex-nowrap flex-shrink-0">
+                            
+                            <div class="flex items-center p-1 rounded-full bg-white/10" title="Change Color">
+                                <input type="color" class="color-picker" aria-label="Task Bar Color">
+                            </div>
+
+                            <button class="view-notes-btn w-10 h-10 flex items-center justify-center rounded-full bg-blue-600 hover:bg-blue-500 transition-colors shadow-md" title="View/Add Task Notes">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 text-white" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                            </button>
+
+                            <button class="strike-btn w-10 h-10 flex items-center justify-center rounded-full transition-colors shadow-md" title="Mark Complete / Reopen"></button>
+                            
+                            <div class="timer-controls flex items-center space-x-2 bg-white/10 p-2 rounded-full shadow-inner">
+                                <span class="timer-display text-lg font-mono tracking-wider w-20 text-center"></span>
+                                <button class="play-pause-btn text-white p-1 rounded-full hover:bg-white/20 transition-colors" title="Play/Pause Timer"></button>
+                                <button class="reset-btn text-white p-1 rounded-full hover:bg-white/20 transition-colors" title="Reset Timer">
+                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.832 5h.582M18 10a8 8 0 11-16 0 8 8 0 0116 0z" /></svg>
+                                </button>
+                            </div>
+
+                            <button class="delete-btn w-10 h-10 flex items-center justify-center rounded-full bg-red-600 hover:bg-red-500 transition-colors shadow-md ml-2" title="Delete Task Bar">
+                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                                    <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                    
+                    <div class="subtask-container">
+                        <div class="flex justify-between items-center mb-1 mt-2">
+                            <h4 class="text-sm text-gray-400 font-semibold">Subtasks</h4>
+                            <button class="add-subtask-btn text-green-400 hover:text-green-300 transition-colors" title="Add Subtask">
+                                ➕ Add Item
+                            </button>
+                        </div>
+                        <div class="subtask-content">
+                        </div>
+                    </div>
+                `;
+
+                // --- Attach Event Listeners ---
+                barElement.querySelector('.task-input').addEventListener('input', (e) => {
+                    task.taskText = e.target.value;
+                    saveTasks();
+                });
+
+                barElement.querySelector('.color-picker').addEventListener('input', (e) => {
+                    task.color = e.target.value;
+                    barElement.style.backgroundColor = task.color;
+                    saveTasks();
+                });
+
+                barElement.querySelector('.view-notes-btn').addEventListener('click', () => {
+                    // Pass the group ID to potentially find the task when loading notes
+                    window.location.href = `notes.html?groupId=${activeGroupId}&taskId=${task.id}&taskName=${encodeURIComponent(task.taskText)}`;
+                });
+
+                barElement.querySelector('.toggle-subtask-btn').addEventListener('click', () => {
+                    toggleSubtaskView(task.id, barElement);
+                });
+
+                barElement.querySelector('.add-subtask-btn').addEventListener('click', () => {
+                    addSubtask(task.id, barElement);
+                });
+                
+                barElement.querySelector('.play-pause-btn').addEventListener('click', () => { toggleTimer(task.id, barElement); });
+                barElement.querySelector('.reset-btn').addEventListener('click', () => { resetTimer(task.id, barElement); });
+                barElement.querySelector('.strike-btn').addEventListener('click', () => {
+                    if (task.isRunning) { toggleTimer(task.id, barElement); }
+                    task.isStriked = !task.isStriked;
+                    updateElementVisuals(barElement, task);
+                    saveTasks();
+                });
+                barElement.querySelector('.delete-btn').addEventListener('click', () => { deleteBar(task.id); });
+
+                barElement.addEventListener('dragstart', handleDragStart);
+                barElement.addEventListener('dragend', handleDragEnd);
+
+                taskBarsContainer.appendChild(barElement);
+            }
+
+            // --- Update Visuals and Render Subtasks ---
+            updateElementVisuals(barElement, task);
+            renderSubtasks(task, barElement);
+            
+            // If task was running, restart interval on load
+            if (task.isRunning && !timerIntervals[task.id]) {
+                startTimerInterval(task);
+            }
+        }
+        
+        function updateElementVisuals(barElement, task) {
+            barElement.style.backgroundColor = task.color;
+            barElement.querySelector('.color-picker').value = task.color;
+            
+            const taskInput = barElement.querySelector('.task-input');
+            const strikeBtn = barElement.querySelector('.strike-btn');
+            const timerBtns = barElement.querySelectorAll('.timer-controls button');
+            const timerDisplay = barElement.querySelector('.timer-display');
+
+            taskInput.value = task.taskText;
+            timerDisplay.textContent = formatTime(task.timer);
+
+            // Strike/Fade Effect
+            if (task.isStriked) {
+                barElement.classList.add('opacity-50');
+                taskInput.classList.add('line-through', 'italic', 'text-gray-200');
+                strikeBtn.classList.remove('bg-green-500', 'hover:bg-green-400');
+                strikeBtn.classList.add('bg-orange-500', 'hover:bg-orange-400');
+                strikeBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.75 7.75a.75.75 0 00-1.5 0v4.5a.75.75 0 001.5 0v-4.5zm3.5 0a.75.75 0 00-1.5 0v4.5a.75.75 0 001.5 0v-4.5z" clip-rule="evenodd" /></svg>'; 
+                timerBtns.forEach(btn => btn.disabled = true);
+            } else {
+                barElement.classList.remove('opacity-50');
+                taskInput.classList.remove('line-through', 'italic', 'text-gray-200');
+                strikeBtn.classList.remove('bg-orange-500', 'hover:bg-orange-400');
+                strikeBtn.classList.add('bg-green-500', 'hover:bg-green-400');
+                strikeBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" /></svg>'; 
+                timerBtns.forEach(btn => btn.disabled = false);
+            }
+
+            const playPauseBtn = barElement.querySelector('.play-pause-btn');
+            if (task.isRunning) {
+                 playPauseBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zM7 8a1 1 0 012 0v4a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v4a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>';
+                 timerDisplay.classList.add('timer-running');
+            } else {
+                 playPauseBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg>';
+                 timerDisplay.classList.remove('timer-running');
+            }
+        }
+        
+        function updateEmptyState() {
+            // Check the appropriate list based on the view
+            const list = currentView === 'groups' ? data.taskGroups : 
+                         (activeGroupId ? findGroup(activeGroupId).tasks : []);
+            
+            if (list.length === 0) {
+                emptyState.classList.remove('hidden');
+            } else {
+                emptyState.classList.add('hidden');
+            }
+        }
+
+        // --- Drag and Drop Logic (Re-purposed for dynamic content) ---
+
+        function handleDragStart(e) {
+            // Determine if we are dragging a group or a task
+            const isGroup = e.target.classList.contains('group-bar');
+            const id = isGroup ? e.target.id.replace('group-bar-', '') : e.target.id.replace('task-bar-', '');
+            
+            e.dataTransfer.setData('text/plain', id); 
+            e.target.classList.add('dragging'); 
+        }
+        
+        function handleDragEnd(e) {
+            e.target.classList.remove('dragging');
+            document.querySelectorAll('.drag-over').forEach(el => el.classList.remove('drag-over'));
+        }
+
+        function setupDragAndDrop(type) {
+            // Remove previous listeners
+            taskBarsContainer.removeEventListener('dragover', handleDragOverGroups);
+            taskBarsContainer.removeEventListener('drop', handleDropGroups);
+            taskBarsContainer.removeEventListener('dragover', handleDragOverTasks);
+            taskBarsContainer.removeEventListener('drop', handleDropTasks);
+            
+            // Add listeners based on current view
+            if (type === 'groups') {
+                taskBarsContainer.addEventListener('dragover', handleDragOverGroups);
+                taskBarsContainer.addEventListener('drop', handleDropGroups);
+            } else if (type === 'tasks') {
+                taskBarsContainer.addEventListener('dragover', handleDragOverTasks);
+                taskBarsContainer.addEventListener('drop', handleDropTasks);
+            }
+        }
+
+        function getDragAfterElement(container, y, selector) {
+            const draggableElements = [...container.querySelectorAll(`${selector}:not(.dragging)`)];
+            
+            return draggableElements.reduce((closest, child) => {
+                const box = child.getBoundingClientRect();
+                const offset = y - box.top - box.height / 2;
+                if (offset < 0 && offset > closest.offset) {
+                    return { offset: offset, element: child };
+                } else {
+                    return closest;
+                }
+            }, { offset: Number.NEGATIVE_INFINITY }).element;
+        }
+
+        // Group Drag/Drop Handlers
+        function handleDragOverGroups(e) {
+            e.preventDefault(); 
+            const afterElement = getDragAfterElement(taskBarsContainer, e.clientY, '.group-bar');
+            const draggable = document.querySelector('.group-bar.dragging');
+            
+            document.querySelectorAll('.group-bar.drag-over').forEach(el => el.classList.remove('drag-over'));
+            
+            if (afterElement == null) {
+                taskBarsContainer.appendChild(draggable);
+            } else {
+                taskBarsContainer.insertBefore(draggable, afterElement);
+                afterElement.classList.add('drag-over');
+            }
+        }
+
+        function handleDropGroups(e) {
+            e.preventDefault();
+            document.querySelectorAll('.group-bar.drag-over').forEach(el => el.classList.remove('drag-over'));
+            
+            const barElements = [...taskBarsContainer.querySelectorAll('.group-bar')];
+            const orderedIds = barElements.map(el => el.id.replace('group-bar-', ''));
+            data.taskGroups = orderedIds.map(id => findGroup(id)).filter(Boolean);
+            
+            saveTasks();
+        }
+
+        // Task Drag/Drop Handlers
+        function handleDragOverTasks(e) {
+            e.preventDefault(); 
+            const afterElement = getDragAfterElement(taskBarsContainer, e.clientY, '.task-bar');
+            const draggable = document.querySelector('.task-bar.dragging');
+            
+            document.querySelectorAll('.task-bar.drag-over').forEach(el => el.classList.remove('drag-over'));
+            
+            if (afterElement == null) {
+                taskBarsContainer.appendChild(draggable);
+            } else {
+                taskBarsContainer.insertBefore(draggable, afterElement);
+                afterElement.classList.add('drag-over');
+            }
+        }
+        
+        function handleDropTasks(e) {
+            e.preventDefault();
+            document.querySelectorAll('.task-bar.drag-over').forEach(el => el.classList.remove('drag-over'));
+            
+            const group = findGroup(activeGroupId);
+            if (!group) return;
+            
+            const barElements = [...taskBarsContainer.querySelectorAll('.task-bar')];
+            const orderedIds = barElements.map(el => el.id.replace('task-bar-', ''));
+            group.tasks = orderedIds.map(id => findTask(id, activeGroupId)).filter(Boolean);
+            
+            saveTasks();
+        }
+
+        // --- Initialization ---
+
+        // NEW: Assign navigation listeners
+        backBtn.addEventListener('click', navigateToGroupsList);
+
+        window.onload = loadTasks;
+    </script>
+</body>
+</html>

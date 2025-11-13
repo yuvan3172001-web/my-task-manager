@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Task Notes</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 30px;
+            background-color: #1f2937; /* Dark background matching the task manager */
+            color: #fff;
+        }
+
+        #notes-container {
+            /* The blank space for notes */
+            display: flex;
+            flex-wrap: wrap;
+            gap: 25px;
+            min-height: 250px;
+            padding: 15px;
+            background-color: #374151; /* Dark container background */
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+
+        .note-paper {
+            /* The "paper" that opens */
+            background-color: #fffff0; /* Light cream for paper */
+            color: #333;
+            border: 1px solid #ccc;
+            box-shadow: 3px 3px 8px rgba(0, 0, 0, 0.15);
+            padding: 15px;
+            width: 300px;
+            height: 250px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            border-radius: 4px;
+        }
+
+        .note-paper textarea {
+            width: 100%;
+            height: 80%;
+            border: none;
+            background: transparent;
+            resize: none;
+            font-size: 15px;
+            line-height: 1.5;
+            padding: 5px;
+            outline: none;
+        }
+
+        /* Styling for the pagination and buttons */
+        .pagination, .header-controls {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="max-w-4xl mx-auto">
+        <header class="flex justify-between items-center mb-8 border-b border-gray-700 pb-4">
+            <h1 class="text-3xl font-extrabold text-green-400 tracking-tight">
+                Notes for Task: <span id="task-title" class="text-white">Loading...</span>
+            </h1>
+            <div class="header-controls">
+                <a href="index.html" class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded transition">
+                    ← Back to Tasks
+                </a>
+                <button id="add-note-btn" class="flex items-center bg-green-600 hover:bg-green-500 text-white font-bold py-2 px-4 rounded transition">
+                    ➕ Add New Note
+                </button>
+            </div>
+        </header>
+
+        <div id="notes-container">
+            </div>
+
+        <div class="pagination mt-8 justify-center">
+            <button id="prev-page" class="bg-gray-700 hover:bg-gray-600 py-2 px-4 rounded disabled:opacity-50" disabled>Previous Page</button>
+            <span id="page-info" class="text-lg">Page 1</span>
+            <button id="next-page" class="bg-gray-700 hover:bg-gray-600 py-2 px-4 rounded disabled:opacity-50">Next Page</button>
+        </div>
+    </div>
+
+    <script>
+        const addNoteBtn = document.getElementById('add-note-btn');
+        const notesContainer = document.getElementById('notes-container');
+        const pageInfo = document.getElementById('page-info');
+        const prevPageBtn = document.getElementById('prev-page');
+        const nextPageBtn = document.getElementById('next-page');
+        const taskTitleDisplay = document.getElementById('task-title');
+
+        const NOTES_PER_PAGE = 3;
+        let currentPage = 1;
+        let currentTaskId = null;
+        let storageKey = '';
+
+        // --- Core Notes Logic ---
+
+        /**
+         * Utility to get the task ID and name from the URL.
+         */
+        function getUrlParams() {
+            const params = new URLSearchParams(window.location.search);
+            currentTaskId = params.get('taskId');
+            const taskName = params.get('taskName');
+            
+            if (!currentTaskId) {
+                // Redirect if no task ID is present (e.g., user opened notes.html directly)
+                taskTitleDisplay.textContent = "Error: No Task Selected";
+                notesContainer.innerHTML = '<p class="text-red-400">Please go back to the Task Manager and select a task to view its notes.</p>';
+                addNoteBtn.disabled = true;
+                return false;
+            }
+            
+            // Set the dynamic storage key based on the task ID
+            storageKey = `taskNotes_${currentTaskId}`;
+            taskTitleDisplay.textContent = taskName ? decodeURIComponent(taskName) : 'Untitled Task';
+            return true;
+        }
+
+        /**
+         * Gets notes specific to the current task ID.
+         */
+        function getNotes() {
+            return JSON.parse(localStorage.getItem(storageKey)) || [];
+        }
+
+        /**
+         * Saves notes specific to the current task ID.
+         */
+        function saveNotes(notes) {
+            localStorage.setItem(storageKey, JSON.stringify(notes));
+        }
+
+        // Creates the note element (The "paper")
+        function createNoteElement(note, index) {
+            const noteDiv = document.createElement('div');
+            noteDiv.classList.add('note-paper');
+            noteDiv.innerHTML = `
+                <textarea placeholder="Start typing your note here...">${note.content}</textarea>
+                <button class="delete-btn bg-red-500 hover:bg-red-700 text-white font-bold py-1 px-3 rounded mt-2">🗑️ Delete</button>
+            `;
+
+            // Add event listener for real-time saving as the user types
+            noteDiv.querySelector('textarea').addEventListener('input', (e) => {
+                let notes = getNotes();
+                const noteIndex = (currentPage - 1) * NOTES_PER_PAGE + index;
+                if (notes[noteIndex]) {
+                    notes[noteIndex].content = e.target.value;
+                    saveNotes(notes);
+                }
+            });
+
+            // Add event listener for deleting the note
+            noteDiv.querySelector('.delete-btn').addEventListener('click', () => {
+                deleteNote((currentPage - 1) * NOTES_PER_PAGE + index);
+            });
+
+            return noteDiv;
+        }
+
+        // Function to display notes for the current page
+        function renderNotes() {
+            if (!currentTaskId) return;
+
+            notesContainer.innerHTML = '';
+            const allNotes = getNotes();
+
+            // Calculate start and end indices for the current page
+            const startIndex = (currentPage - 1) * NOTES_PER_PAGE;
+            const endIndex = startIndex + NOTES_PER_PAGE;
+            const notesToDisplay = allNotes.slice(startIndex, endIndex);
+
+            notesToDisplay.forEach((note, index) => {
+                notesContainer.appendChild(createNoteElement(note, index));
+            });
+
+            // Update pagination controls and info
+            const totalPages = Math.ceil(allNotes.length / NOTES_PER_PAGE);
+            pageInfo.textContent = `Page ${currentPage} of ${totalPages || 1}`;
+            prevPageBtn.disabled = currentPage === 1;
+            nextPageBtn.disabled = currentPage >= totalPages;
+
+            if (allNotes.length === 0) {
+                 notesContainer.innerHTML = '<p class="text-gray-400 italic">No notes yet. Click "Add New Note" to start writing!</p>';
+            }
+        }
+
+        // Click Add Icon: Open a new note
+        addNoteBtn.addEventListener('click', () => {
+            let notes = getNotes();
+            const newNote = { content: '' };
+            notes.push(newNote);
+            saveNotes(notes);
+
+            // Move to the last page to show the new note
+            const totalPages = Math.ceil(notes.length / NOTES_PER_PAGE);
+            currentPage = totalPages;
+
+            renderNotes();
+            // Focus on the new textarea for immediate typing
+            const newNoteElement = notesContainer.lastElementChild;
+            if(newNoteElement) {
+                newNoteElement.querySelector('textarea').focus();
+            }
+        });
+
+        // Delete Note
+        function deleteNote(indexToDelete) {
+            if (!confirm("Are you sure you want to delete this note?")) {
+                return;
+            }
+            let notes = getNotes();
+            notes.splice(indexToDelete, 1);
+            saveNotes(notes);
+            
+            // Recalculate and render notes, potentially moving back a page
+            const totalPages = Math.ceil(notes.length / NOTES_PER_PAGE);
+            if (currentPage > totalPages && currentPage > 1) {
+                currentPage = totalPages;
+            }
+            renderNotes();
+        }
+
+        // Page Navigation
+        prevPageBtn.addEventListener('click', () => {
+            if (currentPage > 1) {
+                currentPage--;
+                renderNotes();
+            }
+        });
+
+        nextPageBtn.addEventListener('click', () => {
+            const allNotes = getNotes();
+            const totalPages = Math.ceil(allNotes.length / NOTES_PER_PAGE);
+            if (currentPage < totalPages) {
+                currentPage++;
+                renderNotes();
+            }
+        });
+
+        // Initialization
+        window.onload = () => {
+            if (getUrlParams()) {
+                renderNotes();
+            }
+        };
+    </script>
+</body>
+</html>
